@@ -1,0 +1,34 @@
+name: Publier le simulateur
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"   # chaque lundi matin
+  workflow_dispatch:        # lancement manuel depuis l'onglet Actions
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      # Si les données sont douteuses, le script échoue et le site en ligne reste inchangé
+      - run: python construire.py
+      - run: mkdir _site && cp navettes-dinamo.html _site/index.html
+      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/deploy-pages@v5
+        id: deploiement

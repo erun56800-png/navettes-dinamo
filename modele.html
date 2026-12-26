@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Navettes Dinamo – simulation des positions</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 15px/1.4 "Segoe UI", system-ui, sans-serif; color: #1d2733; background: #fff; display: flex; flex-direction: column; }
+  button, select, input { font: inherit; color: inherit; }
+  button, select, input[type=time] { min-height: 38px; padding: 5px 11px; border: 1px solid #aab4bf; border-radius: 6px; background: #fff; }
+  button { cursor: pointer; }
+  button:hover { background: #eef2f5; }
+  :focus-visible { outline: 3px solid #2673c9; outline-offset: 1px; }
+  #barre { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border-bottom: 1px solid #ccd3da; }
+  #horloge { font-size: 27px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 4.6em; }
+  #lecture { min-width: 92px; background: #1d2733; color: #fff; border-color: #1d2733; }
+  #lecture:hover { background: #34424f; }
+  #curseur { flex: 1 1 220px; min-width: 160px; accent-color: #1d2733; }
+  label { display: inline-flex; align-items: center; gap: 6px; }
+  #corps { flex: 1; min-height: 0; display: flex; }
+  #maj { margin: 0; padding: 9px 14px; background: #fff1c9; border-bottom: 1px solid #dcc27a; }
+  #carte { flex: 1; min-width: 0; background: #e9ecef; }
+  #cote { width: 320px; overflow-y: auto; border-left: 1px solid #ccd3da; padding: 12px 14px; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  #lignes { display: grid; gap: 1px; margin-bottom: 18px; }
+  #lignes label { padding: 3px 0; cursor: pointer; }
+  .num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; font-weight: 700; font-size: 14px; flex: none; }
+  #bus { list-style: none; margin: 0; padding: 0; }
+  #bus button { width: 100%; display: flex; gap: 9px; text-align: left; border: 0; border-top: 1px solid #e0e5e9; border-radius: 0; padding: 8px 4px; }
+  #bus button[aria-pressed=true] { background: #e3edf8; }
+  #bus small, #avis, #source { color: #55626f; }
+  #source { font-size: 13px; margin-top: 18px; }
+  #avis:empty { display: none; }
+  .navette { display: grid; place-items: center; }
+  .navette .fleche { position: absolute; inset: -9px; }
+  .navette .fleche::before { content: ""; position: absolute; left: 50%; top: 0; margin-left: -6px; border: 6px solid transparent; border-top: 0; border-bottom: 9px solid #1d2733; }
+  .navette b { position: relative; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 2px solid #1d2733; font-size: 15px; }
+  .navette.attente .fleche { display: none; }
+  .navette.attente b { border-style: dashed; opacity: .75; }
+  .navette.suivi b { box-shadow: 0 0 0 4px #2673c9; }
+  /* Téléphone : commandes compactes, lignes en pastilles, navettes visibles d'emblée */
+  @media (max-width: 760px), (max-height: 500px) {
+    body { height: 100dvh; font-size: 16px; }
+    button, select, input[type=time] { min-height: 44px; padding: 5px 8px; }
+    #barre { gap: 6px; padding: 6px 10px; }
+    #barre label, #titre-lignes { font-size: 0; gap: 0; margin: 0; }
+    #barre select, #barre input { font-size: 16px; }
+    #horloge { font-size: 23px; }
+    #cote { padding: 6px 10px; }
+    #lignes { grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; margin-bottom: 6px; }
+    #lignes label { padding: 0; font-size: 0; gap: 0; position: relative; }
+    #lignes input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+    #lignes .num { width: 100%; height: 40px; font-size: 16px; }
+    #lignes input:not(:checked) + .num { opacity: .3; text-decoration: line-through; }
+    #lignes input:focus-visible + .num { outline: 3px solid #2673c9; }
+    #bus button { min-height: 48px; }
+  }
+  @media (max-width: 760px) and (min-height: 501px) {
+    #corps { flex-direction: column; }
+    #cote { width: auto; height: 42%; border-left: 0; border-top: 1px solid #ccd3da; }
+    #barre { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #barre select, #barre input[type=time] { width: 100%; min-width: 0; }
+    #barre label { order: 1; }
+    #curseur { order: 2; grid-column: 1 / -1; height: 30px; }
+  }
+  @media (max-height: 500px) {
+    #cote { width: 300px; }
+    #curseur { flex-basis: 90px; min-width: 90px; }
+    #horloge { min-width: 4.3em; }
+    #lecture { min-width: 80px; }
+  }
+</style>
+</head>
+<body>
+<div id="barre">
+  <span id="horloge">--:--:--</span>
+  <button id="lecture">Pause</button>
+  <label>Jour
+    <select id="jour">
+      <option value="0">Lundi</option><option value="1">Mardi</option><option value="2">Mercredi</option>
+      <option value="3">Jeudi</option><option value="4">Vendredi</option><option value="5">Samedi</option>
+    </select></label>
+  <label>Heure <input type="time" id="heure"></label>
+  <label>Vitesse
+    <select id="vitesse">
+      <option value="1">Temps réel</option><option value="10">× 10</option>
+      <option value="30">× 30</option><option value="60">× 60</option>
+    </select></label>
+  <button id="maintenant">Maintenant</button>
+  <input type="range" id="curseur" min="24000" max="75600" step="30" aria-label="Parcourir la journée">
+</div>
+<p id="maj" role="status" hidden></p>
+<div id="corps">
+  <div id="carte"></div>
+  <aside id="cote">
+    <h2 id="titre-lignes">Lignes affichées</h2>
+    <div id="lignes"></div>
+    <h2 id="titre-bus">Navettes en circulation</h2>
+    <p id="avis" role="status"></p>
+    <ul id="bus"></ul>
+    <p id="source"></p>
+  </aside>
+</div>
+
+<script>
+const D = /*DONNEES*/null;
+
+/* ---------- Moteur : où est chaque navette à l'instant t (secondes depuis minuit) ---------- */
+const ATTENTE_MAX = 20 * 60;   // au-delà, le véhicule est considéré comme rentré au dépôt
+
+function metres(a, b, c, d) {  // coordonnées en 1e-5 degré, même formule que construire.py
+  return 1.11195 * Math.hypot(a - c, (b - d) * Math.cos((a + c) / 2e5 * Math.PI / 180));
+}
+const traces = D.traces.map(p => {
+  const pts = [], cumul = [0];
+  for (let i = 0; i < p.length; i += 2) {
+    pts.push([p[i] / 1e5, p[i + 1] / 1e5]);
+    if (i) cumul.push(cumul.at(-1) + metres(p[i - 2], p[i - 1], p[i], p[i + 1]));
+  }
+  return { pts, cumul };
+});
+
+function dernierIndice(tab, v) {     // plus grand i tel que tab[i] <= v
+  let a = 0, b = tab.length - 1;
+  while (a < b) { const m = (a + b + 1) >> 1; if (tab[m] <= v) a = m; else b = m - 1; }
+  return a;
+}
+
+// Les horaires sont à la minute : quand plusieurs arrêts partagent la même minute,
+// on répartit les passages selon la distance pour éviter que la navette ne « saute ».
+function affiner(h, d) {
+  const s = h.map(m => m * 60);
+  for (let i = 0; i < h.length;) {
+    let k = i;
+    while (k + 1 < h.length && h[k + 1] === h[i]) k++;
+    if (k > i) {
+      const fin = k + 1 < h.length ? k + 1 : k;
+      const duree = fin > k ? (h[fin] - h[i]) * 60 : 45;
+      const parMetre = duree / (d[fin] - d[i] || 1);
+      const borne = Math.min(1, 59 / (parMetre * (d[k] - d[i]) || 1));  // rester dans la minute affichée
+      for (let q = i + 1; q <= k; q++) s[q] += borne * parMetre * (d[q] - d[i]);
+    }
+    i = k + 1;
+  }
+  return s;
+}
+const courses = D.courses.map(c => {
+  const m = D.motifs[c.m];
+  return { ...c, m, ligne: m.l, s: affiner(c.h, m.d) };
+});
+
+function surTrace(f, dist) {
+  const { pts, cumul } = traces[f];
+  const i = Math.min(dernierIndice(cumul, dist), pts.length - 2);
+  const r = Math.min(1, Math.max(0, (dist - cumul[i]) / (cumul[i + 1] - cumul[i] || 1)));
+  const [a, b] = [pts[i], pts[i + 1]];
+  const cap = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI;
+  return { pos: [a[0] + (b[0] - a[0]) * r, a[1] + (b[1] - a[1]) * r], cap };
+}
+
+// Tournées : courses enchaînées par un même véhicule, pour chaque jour
+const tournees = [0, 1, 2, 3, 4, 5].map(j => {
+  const v = new Map();
+  for (const c of courses) if (c.j.includes(j)) {
+    if (!v.has(c.v)) v.set(c.v, []);
+    v.get(c.v).push(c);
+  }
+  for (const l of v.values()) l.sort((a, b) => a.s[0] - b.s[0]);
+  return v;
+});
+
+function positions(jour, t) {
+  const res = [];
+  for (const [id, liste] of tournees[jour]) {
+    for (let n = 0; n < liste.length; n++) {
+      const c = liste[n], suiv = liste[n + 1], fin = c.s.at(-1);
+      if (t < c.s[0]) break;
+      if (t < fin) {
+        const i = dernierIndice(c.s, t), d = c.m.d;
+        const dist = d[i] + (d[i + 1] - d[i]) * (t - c.s[i]) / (c.s[i + 1] - c.s[i]);
+        res.push({ id, c, i, attente: false, ...surTrace(c.m.f, dist) });
+        break;
+      }
+      if (suiv && t < suiv.s[0]) {
+        const a = D.arrets[c.m.a.at(-1)], b = D.arrets[suiv.m.a[0]];
+        const pres = metres(a[2] * 1e5, a[3] * 1e5, b[2] * 1e5, b[3] * 1e5) < 100;
+        if (pres && suiv.s[0] - fin <= ATTENTE_MAX)
+          res.push({ id, c: suiv, i: -1, attente: true, ...surTrace(suiv.m.f, suiv.m.d[0]) });
+        break;
+      }
+    }
+  }
+  return res;
+}
+
+/* ---------- Affichage ---------- */
+const $ = id => document.getElementById(id);
+const deux = n => String(n).padStart(2, "0");
+const hhmm = m => deux(Math.floor(m / 60)) + ":" + deux(m % 60);
+function texteSur(c) {               // noir ou blanc selon la luminosité de la couleur de ligne
+  const [r, v, b] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255)
+    .map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
+  return .2126 * r + .7152 * v + .0722 * b > .2 ? "#111" : "#fff";
+}
+const pastille = l => `background:${l.c};color:${texteSur(l.c)}`;
+const nomArret = a => {
+  const [nom, com] = D.arrets[a];
+  return com && !nom.includes(com) ? `${nom} (${com})` : nom;
+};
+const ech = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+const carte = L.map("carte", { zoomSnap: .5, renderer: L.canvas({ tolerance: 8 }) });
+L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
+  "&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png" +
+  "&TILEMATRIX={z}&TILECOL={x}&TILEROW={y}",
+  { maxZoom: 19, opacity: .75, attribution: '© <a href="https://geoservices.ign.fr/">IGN</a> – horaires : Transdev Bretagne / Dinamo' }).addTo(carte);
+
+const groupes = D.lignes.map(() => L.layerGroup().addTo(carte));
+const visibles = D.lignes.map(() => true);
+{
+  const faits = new Set();
+  for (const m of D.motifs) {
+    if (!faits.has("f" + m.f)) {
+      faits.add("f" + m.f);
+      L.polyline(traces[m.f].pts, { color: D.lignes[m.l].c, weight: 4, opacity: .75, interactive: false }).addTo(groupes[m.l]);
+    }
+    for (const a of m.a) if (!faits.has(m.l + "a" + a)) {
+      faits.add(m.l + "a" + a);
+      L.circleMarker(D.arrets[a].slice(2), { radius: 4, color: "#1d2733", weight: 1.5, fillColor: "#fff", fillOpacity: 1 })
+        .bindTooltip(ech(nomArret(a))).addTo(groupes[m.l]);
+    }
+  }
+}
+const toutLeReseau = L.latLngBounds(traces.flatMap(t => t.pts));
+const Vues = L.Control.extend({
+  options: { position: "topright" },
+  onAdd() {
+    const d = L.DomUtil.create("div");
+    d.style.cssText = "display:flex;gap:6px";
+    for (const [nom, f] of [["Tout le réseau", () => carte.fitBounds(toutLeReseau)],
+                            ["Dinan", () => carte.setView([48.456, -2.052], 14)]]) {
+      const b = L.DomUtil.create("button", "", d);
+      b.textContent = nom;
+      b.onclick = () => { suivre(null); f(); ensemble = nom !== "Dinan"; };
+    }
+    L.DomEvent.disableClickPropagation(d);
+    return d;
+  }
+});
+carte.fitBounds(toutLeReseau);
+carte.addControl(new Vues());
+
+/* Ma position : demandée au navigateur seulement sur clic, jamais envoyée ni enregistrée */
+const Position = L.Control.extend({
+  options: { position: "bottomright" },
+  onAdd() {
+    const b = L.DomUtil.create("button");
+    b.id = "position";
+    b.textContent = "Ma position";
+    b.onclick = () => { suivre(null); ensemble = false; carte.locate({ setView: true, maxZoom: 15, enableHighAccuracy: true, timeout: 15000 }); };
+    L.DomEvent.disableClickPropagation(b);
+    return b;
+  }
+});
+if (navigator.geolocation) carte.addControl(new Position());
+let moi = null;
+carte.on("locationfound", e => {
+  moi?.remove();
+  moi = L.layerGroup([
+    L.circle(e.latlng, { radius: e.accuracy, color: "#2673c9", weight: 1, fillOpacity: .12, interactive: false }),
+    L.circleMarker(e.latlng, { radius: 8, color: "#fff", weight: 3, fillColor: "#2673c9", fillOpacity: 1 }).bindTooltip("Vous êtes ici")
+  ]).addTo(carte);
+  avis = ""; dessiner(true);
+});
+carte.on("locationerror", () => {
+  avis = "Position introuvable : autorisez la localisation pour cette page dans votre navigateur.";
+  dessiner(true);
+});
+let ensemble = true;   // tant que tout le réseau est affiché, on le recadre si l'écran change (rotation…)
+carte.on("dragstart", () => ensemble = false);
+$("carte").addEventListener("wheel", () => ensemble = false, { passive: true });
+$("carte").addEventListener("touchstart", () => ensemble = false, { passive: true });
+document.querySelector(".leaflet-control-zoom").addEventListener("click", () => ensemble = false);
+new ResizeObserver(() => {
+  const avant = carte.getSize();
+  carte.invalidateSize({ animate: false });
+  if (carte.getSize().equals(avant)) return;   // premier appel, à l'ouverture : rien n'a changé
+  if (ensemble) carte.fitBounds(toutLeReseau, { animate: false });
+}).observe($("carte"));
+
+$("lignes").innerHTML = D.lignes.map((l, i) =>
+  `<label><input type="checkbox" checked data-l="${i}" aria-label="Ligne ${l.n} : ${ech(l.nom)}"><span class="num" style="${pastille(l)}">${l.n}</span>${ech(l.nom)}</label>`).join("");
+$("lignes").onchange = e => {
+  const i = +e.target.dataset.l;
+  visibles[i] = e.target.checked;
+  visibles[i] ? groupes[i].addTo(carte) : groupes[i].remove();
+  dessiner(true);
+};
+$("source").textContent = "Simulation non officielle, sans lien avec le réseau Dinamo. Positions théoriques calculées d'après les horaires officiels (version " +
+  D.version.slice(0, 8).replace(/(\d{4})(\d\d)(\d\d)/, "$3/$2/$1") + "), hors retards et déviations. Pas de service les dimanches et jours fériés. Données : Transdev Bretagne, transport.data.gouv.fr (licence ODbL).";
+
+/* ---------- Horloge simulée ---------- */
+let jour = 0, t0 = 0, ancre = 0, vitesse = 1, enMarche = true, suivi = null, avis = "";
+const instant = () => Math.min(86399, t0 + (enMarche ? (performance.now() - ancre) / 1000 * vitesse : 0));
+function regler(t) { t0 = t; ancre = performance.now(); }
+function marche(oui) {
+  regler(instant()); enMarche = oui;
+  $("lecture").textContent = oui ? "Pause" : "Lecture";
+}
+function ferie(a, m, j) {
+  if (["1-1", "5-1", "5-8", "7-14", "8-15", "11-1", "11-11", "12-25"].includes(m + "-" + j)) return true;
+  const g = a % 19, c = a / 100 | 0, h = (c - (c / 4 | 0) - ((8 * c + 13) / 25 | 0) + 19 * g + 15) % 30;
+  const i = h - (h / 28 | 0) * (1 - (29 / (h + 1) | 0) * ((21 - g) / 11 | 0));
+  const k = i - (a + (a / 4 | 0) + i + 2 - c + (c / 4 | 0)) % 7;
+  const mp = 3 + ((k + 40) / 44 | 0), paques = Date.UTC(a, mp - 1, k + 28 - 31 * (mp / 4 | 0));
+  return [1, 39, 50].includes((Date.UTC(a, m - 1, j) - paques) / 864e5);
+}
+function maintenant() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", hourCycle: "h23",
+    year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })
+    .formatToParts(new Date()).map(x => [x.type, +x.value]));
+  const js = (new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay() + 6) % 7;
+  avis = js === 6 || ferie(p.year, p.month, p.day)
+    ? "Pas de service aujourd'hui (dimanche ou jour férié) : la simulation montre un jour de service ordinaire." : "";
+  jour = js === 6 ? 0 : js;
+  $("jour").value = jour; $("vitesse").value = vitesse = 1;
+  marche(true);
+  regler(p.hour * 3600 + p.minute * 60 + p.second);
+  dessiner(true);
+}
+function choisir(t) { avis = ""; regler(t); dessiner(true); }
+
+$("lecture").onclick = () => marche(!enMarche);
+$("maintenant").onclick = maintenant;
+$("jour").onchange = e => { jour = +e.target.value; avis = ""; suivre(null); dessiner(true); };
+$("vitesse").onchange = e => { regler(instant()); vitesse = +e.target.value; };
+$("heure").onchange = e => { if (e.target.value) { const [h, m] = e.target.value.split(":"); choisir(h * 3600 + m * 60); } };
+$("curseur").oninput = e => choisir(+e.target.value);
+carte.on("dragstart", () => suivre(null));
+
+function suivre(id) {
+  suivi = id;
+  if (id) ensemble = false;
+  if (id && carte.getZoom() < 14) carte.setZoom(14, { animate: false });
+  dessiner(true);
+}
+
+/* ---------- Boucle de dessin ---------- */
+const marqueurs = new Map();
+let derniereSeconde = -1, derniereListe = "";
+function dessiner(force) {
+  const t = instant(), nav = positions(jour, t).filter(n => visibles[n.c.ligne]);
+  const presents = new Set();
+  for (const n of nav) {
+    presents.add(n.id);
+    let m = marqueurs.get(n.id);
+    if (!m) {
+      m = L.marker(n.pos, { icon: L.divIcon({ className: "navette", iconSize: [28, 28], html: '<span class="fleche"></span><b></b>' }), zIndexOffset: 1000 }).addTo(carte);
+      m.on("click", () => suivre(suivi === n.id ? null : n.id));
+      m.bindTooltip("", { direction: "top", offset: [0, -16] });
+      marqueurs.set(n.id, m);
+    }
+    m.setLatLng(n.pos);
+    const el = m.getElement(), l = D.lignes[n.c.ligne];
+    el.classList.toggle("attente", n.attente);
+    el.classList.toggle("suivi", suivi === n.id);
+    el.firstChild.style.transform = `rotate(${n.cap}deg)`;
+    if (el.lastChild.textContent !== l.n) { el.lastChild.textContent = l.n; el.lastChild.style.cssText = pastille(l); }
+  }
+  for (const [id, m] of marqueurs) if (!presents.has(id)) { m.remove(); marqueurs.delete(id); }
+  const cible = nav.find(n => n.id === suivi);
+  if (cible && !carte.dragging.moving()) {   // ne recentrer que d'un pixel au moins : économise la batterie
+    const p = carte.latLngToContainerPoint(cible.pos), milieu = carte.getSize().divideBy(2);
+    if (p.distanceTo(milieu) >= 1) carte.setView(cible.pos, carte.getZoom(), { animate: false });
+  }
+
+  const s = Math.floor(t);
+  if (!force && s === derniereSeconde) return;
+  derniereSeconde = s;
+  $("horloge").textContent = [s / 3600, s / 60 % 60, s % 60].map(x => deux(Math.floor(x))).join(":");
+  if (document.activeElement !== $("heure")) $("heure").value = hhmm(Math.floor(s / 60));
+  $("curseur").value = s;
+  nav.sort((a, b) => a.c.ligne - b.c.ligne || a.id.localeCompare(b.id));
+  let html = "";
+  for (const n of nav) {
+    const l = D.lignes[n.c.ligne], dest = nomArret(n.c.m.a.at(-1));
+    const detail = n.attente ? `En attente, départ à ${hhmm(n.c.h[0])}`
+      : `Prochain arrêt : ${nomArret(n.c.m.a[n.i + 1])} à ${hhmm(n.c.h[n.i + 1])}`;
+    marqueurs.get(n.id).setTooltipContent(`<strong>Ligne ${l.n} → ${ech(dest)}</strong><br>${ech(detail)}`);
+    html += `<li><button data-id="${n.id}" aria-pressed="${suivi === n.id}"><span class="num" style="${pastille(l)}">${l.n}</span><span>→ ${ech(dest)}<br><small>${ech(detail)}</small></span></button></li>`;
+  }
+  $("titre-bus").textContent = `Navettes en circulation (${nav.length})`;
+  $("avis").textContent = avis || (nav.length ? "" : "Aucune navette à cette heure. Le service va de 6h46 à 20h43 environ.");
+  if (html !== derniereListe) {
+    const actif = document.activeElement?.dataset?.id;
+    $("bus").innerHTML = derniereListe = html;
+    if (actif) $("bus").querySelector(`[data-id="${actif}"]`)?.focus();
+  }
+}
+$("bus").onclick = e => {
+  const b = e.target.closest("button");
+  if (b) suivre(suivi === b.dataset.id ? null : b.dataset.id);
+};
+
+/* ---------- Détection de nouveaux horaires ---------- */
+const dateFr = d => new Date(d).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
+const enLigne = location.protocol === "https:";
+async function verifierMaj() {
+  const dire = texte => { $("maj").textContent = texte; $("maj").hidden = false; };
+  try {
+    const r = await fetch("https://www.data.gouv.fr/api/2/datasets/resources/7ec415c9-a963-40fc-8350-7ca77cb824c8/");
+    const { resource } = await r.json(), sha = resource.checksum;
+    if (sha?.type === "sha1" && sha.value !== D.empreinte)
+      return dire(`De nouvelles données horaires ont été publiées le ${dateFr(resource.last_modified)}. ${enLigne ? "Elles seront intégrées ici sous une semaine." : "Pour les intégrer, lancez construire.py puis rechargez cette page."}`);
+  } catch { /* hors ligne ou service indisponible : on garde les horaires connus */ }
+  if (D.fin && Date.now() > Date.parse(D.fin) + 864e5)
+    dire(`Ces horaires n'étaient valables que jusqu'au ${dateFr(D.fin)} : ils sont peut-être périmés.`);
+}
+verifierMaj();
+
+maintenant();
+// Lien direct possible : navettes-dinamo.html#jour=1&heure=08:15&vitesse=10
+{
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (/^[0-5]$/.test(p.get("jour") ?? "")) { jour = +p.get("jour"); $("jour").value = jour; avis = ""; }
+  if (["1", "10", "30", "60"].includes(p.get("vitesse"))) { vitesse = +p.get("vitesse"); $("vitesse").value = vitesse; }
+  const h = /^(\d\d):(\d\d)$/.exec(p.get("heure") ?? "");
+  if (h) choisir(h[1] * 3600 + h[2] * 60); else dessiner(true);
+}
+requestAnimationFrame(function boucle() { dessiner(false); requestAnimationFrame(boucle); });
+</script>
+</body>
+</html>
