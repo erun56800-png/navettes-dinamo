@@ -34,6 +34,10 @@
   #bus { list-style: none; margin: 0; padding: 0; }
   #bus button { width: 100%; display: flex; gap: 9px; text-align: left; border: 0; border-top: 1px solid #e0e5e9; border-radius: 0; padding: 8px 4px; }
   #bus button[aria-pressed=true] { background: #e3edf8; }
+  .corr { display: flex; align-items: baseline; gap: 6px; margin-top: 3px; }
+  .corr .num { width: 19px; height: 19px; font-size: 12px; border-radius: 4px; }
+  .corr b { color: #1d2733; }
+  .corr.court { flex-wrap: wrap; gap: 3px 9px; max-width: 215px; }
   #bus small, #avis, #source { color: #55626f; }
   #source { font-size: 13px; margin-top: 18px; }
   #avis:empty { display: none; }
@@ -199,6 +203,35 @@ function positions(jour, t) {
   return res;
 }
 
+/* ---------- Correspondances ---------- */
+const MARCHE_MAX = 60;     // m entre deux arrêts : retrouve les correspondances indiquées dans le guide horaire
+const CORRESP_MAX = 30;    // minutes d'attente au plus
+const voisins = D.arrets.map(a => D.arrets.flatMap((b, i) =>
+  metres(a[2] * 1e5, a[3] * 1e5, b[2] * 1e5, b[3] * 1e5) <= MARCHE_MAX ? [i] : []));
+const departs = D.arrets.map(() => []);   // départs de chaque arrêt, terminus d'arrivée exclus
+for (const c of courses) c.m.a.slice(0, -1).forEach((a, i) => {
+  if (!c.m.sm?.includes(i)) departs[a].push({ c, h: c.h[i] });
+});
+for (const l of departs) l.sort((a, b) => a.h - b.h);
+
+// Autres lignes à prendre en descendant de la course c à son arrêt n° i :
+// le premier départ de chaque ligne dans chaque direction.
+const memoire = new Map();
+function correspondances(jour, c, i) {
+  if (c.m.sd?.includes(i)) return [];
+  const cle = jour + "|" + courses.indexOf(c) + "|" + i;
+  if (!memoire.has(cle)) {
+    const premiers = new Map(), h = c.h[i];
+    for (const a of voisins[c.m.a[i]]) for (const p of departs[a]) {
+      if (p.h < h || p.h > h + CORRESP_MAX || p.c.ligne === c.ligne || !p.c.j.includes(jour)) continue;
+      const dest = nomArret(p.c.m.a.at(-1)), k = p.c.ligne + dest;
+      if (!premiers.has(k) || p.h < premiers.get(k).h) premiers.set(k, { ligne: p.c.ligne, dest, h: p.h, juste: p.h === h });
+    }
+    memoire.set(cle, [...premiers.values()].sort((a, b) => a.h - b.h || a.ligne - b.ligne));
+  }
+  return memoire.get(cle);
+}
+
 /* ---------- Affichage ---------- */
 const $ = id => document.getElementById(id);
 const deux = n => String(n).padStart(2, "0");
@@ -362,7 +395,10 @@ function dessiner(force) {
     let m = marqueurs.get(n.id);
     if (!m) {
       m = L.marker(n.pos, { icon: L.divIcon({ className: "navette", iconSize: [28, 28], html: '<span class="fleche"></span><b></b>' }), zIndexOffset: 1000 }).addTo(carte);
-      m.on("click", () => suivre(suivi === n.id ? null : n.id));
+      m.on("click", () => {
+        suivre(suivi === n.id ? null : n.id);
+        $("bus").querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest" });
+      });
       m.bindTooltip("", { direction: "top", offset: [0, -16] });
       marqueurs.set(n.id, m);
     }
@@ -392,8 +428,16 @@ function dessiner(force) {
     const l = D.lignes[n.c.ligne], dest = nomArret(n.c.m.a.at(-1));
     const detail = n.attente ? `En attente, départ à ${hhmm(n.c.h[0])}`
       : `Prochain arrêt : ${nomArret(n.c.m.a[n.i + 1])} à ${hhmm(n.c.h[n.i + 1])}`;
-    marqueurs.get(n.id).setTooltipContent(`<strong>Ligne ${l.n} → ${ech(dest)}</strong><br>${ech(detail)}`);
-    html += `<li><button data-id="${n.id}" aria-pressed="${suivi === n.id}"><span class="num" style="${pastille(l)}">${l.n}</span><span>→ ${ech(dest)}<br><small>${ech(detail)}</small></span></button></li>`;
+    const arrivee = `Arrivée à destination : ${hhmm(n.c.h.at(-1))}`;
+    const corr = n.attente ? [] : correspondances(jour, n.c, n.i + 1);
+    const num = k => `<span class="num" style="${pastille(D.lignes[k.ligne])}">${D.lignes[k.ligne].n}</span>`;
+    const titreCorr = `<br>Correspondance${corr.length > 1 ? "s" : ""} à cet arrêt :`;
+    const infos = `${arrivee}<br>${ech(detail)}` + (corr.length ? titreCorr + corr.map(k =>
+      `<span class="corr">${num(k)}<span><b>${hhmm(k.h)}</b>${k.juste ? " (même minute)" : ""} → ${ech(k.dest)}</span></span>`).join("") : "");
+    // Bulle de la carte : version courte, pour tenir sur un téléphone
+    marqueurs.get(n.id).setTooltipContent(`<strong>Ligne ${l.n} → ${ech(dest)}</strong><br>${arrivee}<br>${ech(detail)}` +
+      (corr.length ? titreCorr + `<span class="corr court">${corr.map(k => `<span>${num(k)} <b>${hhmm(k.h)}</b></span>`).join("")}</span>` : ""));
+    html += `<li><button data-id="${n.id}" aria-pressed="${suivi === n.id}"><span class="num" style="${pastille(l)}">${l.n}</span><span>→ ${ech(dest)}<br><small>${infos}</small></span></button></li>`;
   }
   $("titre-bus").textContent = `Navettes en circulation (${nav.length})`;
   $("avis").textContent = avis || (nav.length ? "" : "Aucune navette à cette heure. Le service va de 6h46 à 20h43 environ.");

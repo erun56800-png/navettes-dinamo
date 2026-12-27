@@ -199,7 +199,10 @@ def main():
             continue
         ps = sorted(passages[t["trip_id"]], key=lambda s: int(s["stop_sequence"]))
         ids = tuple(p["stop_id"] for p in ps)
-        cle = (t["route_id"], t["shape_id"], ids)
+        # Arrêts (hors terminus) où l'on ne peut pas monter / descendre
+        sans_montee = [i for i, p in enumerate(ps[:-1]) if p.get("pickup_type") == "1"]
+        sans_descente = [i for i, p in enumerate(ps) if i and p.get("drop_off_type") == "1"]
+        cle = (t["route_id"], t["shape_id"], ids, tuple(sans_montee), tuple(sans_descente))
         if cle not in num_motif:
             if t["shape_id"] not in num_trace:
                 pts = []
@@ -219,7 +222,9 @@ def main():
             ecart_max = max(ecart_max, ecart)
             num_motif[cle] = len(motifs)
             motifs.append({"l": num_ligne[t["route_id"]], "f": n,
-                           "a": [num_arret[i] for i in ids], "d": pos})
+                           "a": [num_arret[i] for i in ids], "d": pos,
+                           **({"sm": sans_montee} if sans_montee else {}),
+                           **({"sd": sans_descente} if sans_descente else {})})
         courses.append({"m": num_motif[cle], "j": jours, "v": t["block_id"],
                         "h": [minutes(p["departure_time"]) for p in ps]})
 
