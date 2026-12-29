@@ -36,11 +36,12 @@
   #bus button[aria-pressed=true] { background: #e3edf8; }
   .corr { display: flex; align-items: baseline; gap: 6px; margin-top: 3px; }
   .corr .num { width: 19px; height: 19px; font-size: 12px; border-radius: 4px; }
+  .corr .num.autre { width: auto; padding: 0 5px; background: #fff; color: #1d2733; box-shadow: inset 0 0 0 1.5px #1d2733; white-space: nowrap; }
   .corr b { color: #1d2733; }
   .corr.court { flex-wrap: wrap; gap: 3px 9px; max-width: 215px; }
-  #bus small, #avis, #source { color: #55626f; }
-  #source { font-size: 13px; margin-top: 18px; }
-  #avis:empty { display: none; }
+  #bus small, #avis, #manque, #source { color: #55626f; }
+  #manque, #source { font-size: 13px; margin-top: 18px; }
+  #avis:empty, #manque:empty { display: none; }
   .navette { display: grid; place-items: center; }
   .navette .fleche { position: absolute; inset: -9px; }
   .navette .fleche::before { content: ""; position: absolute; left: 50%; top: 0; margin-left: -6px; border: 6px solid transparent; border-top: 0; border-bottom: 9px solid #1d2733; }
@@ -108,6 +109,7 @@
     <h2 id="titre-bus">Navettes en circulation</h2>
     <p id="avis" role="status"></p>
     <ul id="bus"></ul>
+    <p id="manque"></p>
     <p id="source"></p>
   </aside>
 </div>
@@ -216,6 +218,13 @@ for (const l of departs) l.sort((a, b) => a.h - b.h);
 
 // Autres lignes à prendre en descendant de la course c à son arrêt n° i :
 // le premier départ de chaque ligne dans chaque direction.
+// Avec les autres réseaux (TER, cars) : premier départ de chaque ligne vers chaque commune.
+const sourceValable = s => s.fin && Date.now() <= Date.parse(s.fin) + 864e5;
+const departsAutres = D.arrets.map(() => []);
+for (const [s, nom, commune, detail, lieu, h, resa, j] of D.autres.departs)
+  if (sourceValable(D.autres.sources[s])) for (const [a, marche] of D.autres.lieux[lieu])
+    departsAutres[a].push({ nom, commune, dest: detail ? `${commune} (${detail})` : commune, h, marche, resa, j });
+
 const memoire = new Map();
 function correspondances(jour, c, i) {
   if (c.m.sd?.includes(i)) return [];
@@ -227,7 +236,12 @@ function correspondances(jour, c, i) {
       const dest = nomArret(p.c.m.a.at(-1)), k = p.c.ligne + dest;
       if (!premiers.has(k) || p.h < premiers.get(k).h) premiers.set(k, { ligne: p.c.ligne, dest, h: p.h, juste: p.h === h });
     }
-    memoire.set(cle, [...premiers.values()].sort((a, b) => a.h - b.h || a.ligne - b.ligne));
+    for (const p of departsAutres[c.m.a[i]]) {
+      if (p.h < h + p.marche || p.h > h + CORRESP_MAX || !p.j.includes(jour)) continue;
+      const k = p.nom + ">" + p.commune;
+      if (!premiers.has(k) || p.h < premiers.get(k).h) premiers.set(k, { ...p, juste: p.h === h });
+    }
+    memoire.set(cle, [...premiers.values()].sort((a, b) => a.h - b.h || (a.ligne ?? 99) - (b.ligne ?? 99)));
   }
   return memoire.get(cle);
 }
@@ -336,7 +350,7 @@ $("lignes").onchange = e => {
   dessiner(true);
 };
 $("source").textContent = "Simulation non officielle, sans lien avec le réseau Dinamo. Positions théoriques calculées d'après les horaires officiels (version " +
-  D.version.slice(0, 8).replace(/(\d{4})(\d\d)(\d\d)/, "$3/$2/$1") + "), hors retards et déviations. Pas de service les dimanches et jours fériés. Données : Transdev Bretagne, transport.data.gouv.fr (licence ODbL).";
+  D.version.slice(0, 8).replace(/(\d{4})(\d\d)(\d\d)/, "$3/$2/$1") + "), hors retards et déviations. Pas de service les dimanches et jours fériés. Données : Transdev Bretagne et SNCF (licence ODbL), Région Bretagne pour les cars BreizhGo (Licence Ouverte), via transport.data.gouv.fr.";
 
 /* ---------- Horloge simulée ---------- */
 let jour = 0, t0 = 0, ancre = 0, vitesse = 1, enMarche = true, suivi = null, avis = "";
@@ -430,15 +444,19 @@ function dessiner(force) {
       : `Prochain arrêt : ${nomArret(n.c.m.a[n.i + 1])} à ${hhmm(n.c.h[n.i + 1])}`;
     const arrivee = `Arrivée à destination : ${hhmm(n.c.h.at(-1))}`;
     const corr = n.attente ? [] : correspondances(jour, n.c, n.i + 1);
-    const num = k => `<span class="num" style="${pastille(D.lignes[k.ligne])}">${D.lignes[k.ligne].n}</span>`;
+    const num = k => k.nom ? `<span class="num autre">${ech(k.nom)}</span>`
+      : `<span class="num" style="${pastille(D.lignes[k.ligne])}">${D.lignes[k.ligne].n}</span>`;
+    const notes = k => (k.juste ? " (même minute)" : "") + (k.marche ? ` (${k.marche} min à pied)` : "") + (k.resa ? " (sur réservation)" : "");
     const titreCorr = `<br>Correspondance${corr.length > 1 ? "s" : ""} à cet arrêt :`;
     const infos = `${arrivee}<br>${ech(detail)}` + (corr.length ? titreCorr + corr.map(k =>
-      `<span class="corr">${num(k)}<span><b>${hhmm(k.h)}</b>${k.juste ? " (même minute)" : ""} → ${ech(k.dest)}</span></span>`).join("") : "");
+      `<span class="corr">${num(k)}<span><b>${hhmm(k.h)}</b> → ${ech(k.dest)}${notes(k)}</span></span>`).join("") : "");
     // Bulle de la carte : version courte, pour tenir sur un téléphone
     marqueurs.get(n.id).setTooltipContent(`<strong>Ligne ${l.n} → ${ech(dest)}</strong><br>${arrivee}<br>${ech(detail)}` +
-      (corr.length ? titreCorr + `<span class="corr court">${corr.map(k => `<span>${num(k)} <b>${hhmm(k.h)}</b></span>`).join("")}</span>` : ""));
+      (corr.length ? titreCorr + `<span class="corr court">${corr.slice(0, 4).map(k => `<span>${num(k)} <b>${hhmm(k.h)}</b></span>`).join("")}${corr.length > 4 ? `<span>+ ${corr.length - 4} dans la liste</span>` : ""}</span>` : ""));
     html += `<li><button data-id="${n.id}" aria-pressed="${suivi === n.id}"><span class="num" style="${pastille(l)}">${l.n}</span><span>→ ${ech(dest)}<br><small>${infos}</small></span></button></li>`;
   }
+  const sans = D.autres.sources.filter(s => !sourceValable(s) || !s.j.includes(jour)).map(s => s.nom);
+  $("manque").textContent = sans.length ? `Correspondances non affichées, faute d'horaires disponibles pour ce jour : ${sans.join(", ")}.` : "";
   $("titre-bus").textContent = `Navettes en circulation (${nav.length})`;
   $("avis").textContent = avis || (nav.length ? "" : "Aucune navette à cette heure. Le service va de 6h46 à 20h43 environ.");
   if (html !== derniereListe) {
